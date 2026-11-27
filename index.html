@@ -90,7 +90,7 @@ button:focus-visible, .drop:focus-visible { outline: 3px solid var(--accent); ou
 <div class="wrap">
   <header>
     <h1>스스 발주 변환기</h1>
-    <p class="sub">스마트스토어 발주발송관리 엑셀을 넣으면 P열 표시에 따라 HSC · 진양 · 위짐 파일로 나눠 드려요. 파일은 이 브라우저 안에서만 처리돼요.</p>
+    <p class="sub">스마트스토어 발주발송관리 엑셀을 넣으면 P열 표시에 따라 HSC · 진양 파일로 나눠 드려요. 파일은 이 브라우저 안에서만 처리돼요.</p>
   </header>
 
   <section class="panel" aria-labelledby="l-store">
@@ -114,7 +114,7 @@ button:focus-visible, .drop:focus-visible { outline: 3px solid var(--accent); ou
       <span>옵션정보 옆 P열에 적은 표시:</span>
       <span><span class="tag t-H">H</span> HSC(한진)</span>
       <span><span class="tag t-J">J</span> 진양(CJ)</span>
-      <span><span class="tag t-3">3</span> 위짐 (해피리빙 양식)</span>
+      <span><span class="tag t-3">3</span> 위짐 — 11/27부터 안 써요 (변환 안 됨)</span>
     </div>
     <div class="status" id="status" role="status"></div>
   </section>
@@ -131,11 +131,11 @@ button:focus-visible, .drop:focus-visible { outline: 3px solid var(--accent); ou
       <button id="b-all" class="primary" disabled>전체 한 번에 받기 (날짜_v번호.zip)</button>
       <button id="b-hsc" disabled>HSC (.xlsx)</button>
       <button id="b-jy" disabled>진양 (.zip)</button>
-      <button id="b-wz" disabled>위짐 (.zip)</button>
+      <button id="b-wz" disabled hidden>위짐 (.zip)</button>
       <button id="b-bulk" disabled>일괄배송 CJ·한진 (.zip)</button>
       <button id="b-clear" class="ghost" disabled>화면 지우기</button>
     </div>
-    <p class="note" id="dlnote">전체 저장은 "날짜_v번호_스토어" 폴더로 묶여요 (PC 크롬·엣지에서는 고른 폴더 안에 바로 저장). 일괄배송은 CJ(위짐+진양)·한진(HSC) 2개이고, E열에 물류사가 표시돼 있어요. 송장번호만 넣으면 돼요.</p>
+    <p class="note" id="dlnote">전체 저장은 "날짜_v번호_스토어" 폴더로 묶여요 (PC 크롬·엣지에서는 고른 폴더 안에 바로 저장). 일괄배송은 CJ(진양)·한진(HSC) 2개이고, E열에 물류사가 표시돼 있어요. 송장번호만 넣으면 돼요.</p>
     <p class="note">고객 정보는 서버에 저장되거나 전송되지 않고, 이 탭을 닫거나 "화면 지우기"를 누르면 사라져요. 함께 쓰는 PC에서는 다 받은 뒤 "화면 지우기"를 눌러 주세요.</p>
   </section>
 </div>
@@ -291,7 +291,7 @@ const CORE = (() => {
     }
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, sheetFrom(aoa, [10, 12, 15, 15, 8, 55, 60, 18, 8, 25, 6, 10, 15, 35]), "Sheet1");
-    return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" }));
+    return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx", bookSST: true }));   // HSC는 글자표(sharedStrings) 있는 xlsx만 읽음
   }
 
   function buildJinyang(orders) {
@@ -341,8 +341,10 @@ const CORE = (() => {
     const tag = dateTag(filename);
     const hsc = orders.filter((o) => o.구분 === "H");
     const jy = orders.filter((o) => o.구분 === "J");
-    const wz = orders.filter((o) => o.구분 === "3");
-    const etc = orders.filter((o) => !["H", "J", "3"].includes(o.구분));
+    // 2026-11-27 사용자 "발주 앞으로 위짐 없애달라" (위짐 재고 전부 진양·HSC로 옮김) → 3 표시는 변환 안 함
+    const WEZIM_OFF = true;
+    const wz = WEZIM_OFF ? [] : orders.filter((o) => o.구분 === "3");
+    const etc = orders.filter((o) => !(WEZIM_OFF ? ["H", "J"] : ["H", "J", "3"]).includes(o.구분));
     const out = { orders, hsc, jy, wz, etc, tag, files: {} };
     if (wz.length) out.files.wz = { name: `${store}(위짐)_해피리빙 주식회사(647362)_20${tag}_변환완료.xls`, data: buildWezym(wz) };
     if (hsc.length) out.files.hsc = { name: `HSC_택배 발주서 해피리빙(${tag})_${store}_변환완료.xlsx`, data: buildHSC(hsc, store) };
@@ -369,7 +371,7 @@ const CORE = (() => {
 /* ---------- 화면 ---------- */
 (() => {
   const $ = (id) => document.getElementById(id);
-  const DEST = { H: ["HSC(한진)", "t-H"], J: ["진양(CJ)", "t-J"], "3": ["위짐", "t-3"] };
+  const DEST = { H: ["HSC(한진)", "t-H"], J: ["진양(CJ)", "t-J"], "3": ["위짐(11/27부터 안 씀)", "t-3"] };
   let store = Object.keys(CORE.STORES)[0];
   try { const saved = localStorage.getItem("store"); if (saved && CORE.STORES[saved]) store = saved; } catch (e) {}
   let result = null;
@@ -404,8 +406,7 @@ const CORE = (() => {
   render([
     { 구분: "H", 수취인명: "김은*", 상품명: "[국내매장판] 나이키 우먼스 프리 메트콘 5 DV3950-104", 옵션: "사이즈: 240", 수량: 1 },
     { 구분: "J", 수취인명: "이승*", 상품명: "[국내매장판] 나이키 프로 옥타 써마 핏 ADV 팬츠 HV3804-010", 옵션: "사이즈: M", 수량: 1 },
-    { 구분: "3", 수취인명: "조용*", 상품명: "[국내매장판] 나이키 스트럭처 A 프레임 볼캡 IH8778-101", 옵션: "사이즈: M/L", 수량: 1 },
-  ], [["HSC", 1], ["진양", 1], ["위짐", 1], ["변환 안 됨", 0]], true);
+  ], [["HSC", 1], ["진양", 1], ["변환 안 됨", 0]], true);
 
   const status = $("status");
   function setStatus(text, kind) { status.className = "status" + (kind === "err" ? " err" : ""); status.replaceChildren(); if (kind === "busy") status.append(el("span", "spin")); status.append(text); }
@@ -427,7 +428,7 @@ const CORE = (() => {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const r = await CORE.convert(bytes, file.name, store, pwEl.value);
       result = r; rememberPw();
-      render(r.orders, [["HSC", r.hsc.length], ["진양", r.jy.length], ["위짐", r.wz.length], ["변환 안 됨", r.etc.length]], false);
+      render(r.orders, [["HSC", r.hsc.length], ["진양", r.jy.length], ["변환 안 됨", r.etc.length]], false);
       const warn = r.etc.length ? ` · 표시 없는 주문 ${r.etc.length}건은 빠졌어요` : "";
       setStatus(`[${store}] ${file.name} — 주문 ${r.orders.length}건 변환 완료${warn}`, r.etc.length ? "err" : "");
     } catch (e) {
@@ -535,7 +536,7 @@ const CORE = (() => {
 
   $("b-clear").addEventListener("click", () => {
     result = null; lastFile = null;
-    render([], [["HSC", 0], ["진양", 0], ["위짐", 0], ["변환 안 됨", 0]], false);
+    render([], [["HSC", 0], ["진양", 0], ["변환 안 됨", 0]], false);
     setStatus("화면을 지웠어요. 고객 정보가 이 페이지에 남아 있지 않아요.");
     setButtons();
   });
